@@ -1,5 +1,4 @@
-#ifndef INSTRUCTION_HPP
-#define INSTRUCTION_HPP
+#pragma once
 
 #include "Utils.hpp"
 
@@ -27,5 +26,3 @@ struct Instruction
 	QString label, rep, mnemonic;
 	QList<Operand> operands;
 };
-
-#endif // INSTRUCTION_HPP

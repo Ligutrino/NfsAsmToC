@@ -1,7 +1,6 @@
 #include "Instruction.hpp"
 #include "Consts.hpp"
 
-#include <QResource>
 #include <QDebug>
 #include <QFile>
 #include <QMap>
@@ -12,39 +11,36 @@ using namespace std;
 int main()
 {
 	const auto readResource = [](const QString &resPth) {
-		QResource res(resPth);
-		QByteArray resArr = QByteArray((char *)res.data(), res.size());
-		if (res.isCompressed())
-			return qUncompress(resArr);
-		return resArr;
+		QFile res(resPth);
+		res.open(QFile::ReadOnly);
+		return res.readAll();
 	};
 
-	AsmFile asmF = readAssemblyFile("NFS2SE.asm");
+	AsmFile asmF = readAssemblyFile("Asm/NFS2SE.asm");
 	const auto &subroutines = asmF.subroutines;
 	const auto &jumptables = asmF.jumptables;
 
-	if (asmF.isEmpty())
+	if (asmF.empty())
 		throw runtime_error("Cannot open or read assembly file");
 
-	QFile f("NFS2SE.cpp");
-	f.open(QFile::WriteOnly);
+	QFile f("Cpp/NFS2SE.cpp");
+	if (!f.open(QFile::WriteOnly))
+		throw runtime_error("Cannot create output file");
 	f.write(readResource(":/Code1.cpp") + '\n');
 
 	f.write("struct Game : public Application\n{\n");
-	for (const auto &s : subroutines)
-		f.write("\tVoid _" + s.first.toLatin1() + "();\n");
-	f.write("};\n\n");
-
-	for (const auto &s : subroutines)
+	for (const auto &[label, code] : subroutines)
 	{
-#if 0
-		f.write("static void " + s.first.toLatin1() + "(Game *g){g->_" + s.first.toLatin1() + "();}\n");
-#else
-		f.write("#define " + s.first.toLatin1() + " ((void(*)(void *))&Game::_" + s.first.toLatin1() + ")\n");
-#endif
+		f.write("\tFn(void) _" + label.toLatin1() + "();\n");
 	}
+	f.write("};\n");
 
+	for (const auto &[label, code] : subroutines)
+	{
+		f.write("static Fn(void) " + label.toLatin1() + "(Game *self) {self->_" + label.toLatin1() + "();}\n");
+	}
 	f.putChar('\n');
+
 	f.write(getVariables(asmF));
 	f.putChar('\n');
 	for (auto it = externs.begin(); it != externs.end(); ++it)
@@ -121,7 +117,7 @@ int main()
 
 		bool clearFunction = false;
 
-		QString funcC = "Void Game::_" + it->first + "()\n{\n";
+		QString funcC = "Fn(void) Game::_" + it->first + "()\n{\n";
 		const QStringList &code = it->second;
 		for (const auto &t : jumptables) //Inserting jumptables into subroutine
 			if (t.second == it->first)
@@ -181,14 +177,18 @@ int main()
 							{
 								jmp = "_" + label + "();";
 								if (!unconditional)
-									jmp.prepend("{");
+									jmp.prepend("{\n\t\t");
 								if (!label.startsWith("ExitProcess"))
 								{
-									jmp += " return;";
+									if (unconditional)
+										jmp += " ";
+									else
+										jmp += "\n\t\t";
+									jmp += "return;";
 									if (unconditional)
 										jmp += " //jmp";
 									else
-										jmp += "}";
+										jmp += "\n\t}";
 								}
 								jumpIsSubroutine = true;
 								semicolon = false;
@@ -197,6 +197,8 @@ int main()
 						}
 						if (!jumpIsSubroutine)
 							jmp = "goto " + label;
+						if (!unconditional && !jmp.startsWith("{"))
+							jmp.prepend("\t");
 						return jmp;
 					};
 					const auto removeFromAddr = [](QString &str) {
@@ -230,7 +232,9 @@ int main()
 					{
 						QString label = instr.operands.first().name;
 						if (!label.contains('['))
+						{
 							funcC += getJump(label, true);
+						}
 						else
 						{
 							if (label.length() == 15)
@@ -285,7 +289,7 @@ int main()
 								{
 									if (operand == "DispatchMessageA_wrap" || operand == "iSNDdirectserve_" || operand == "DirectInputCreateA_wrap" || operand == "fetchTrackRecords")
 									{
-										funcC += "this, ";
+										funcC += "(int32_t)this, ";
 										--numArgs;
 									}
 									if (e.callingConvention == ExternData::WATCOM_FASTCALL)
@@ -317,9 +321,12 @@ int main()
 						const bool isLea = instr.mnemonic == "lea";
 						if (!isLea)
 						{
+							const bool hasFromAddr = operands[1].name.contains("###");
 							Instruction::repairOperandsSizes(operands);
 							if (operands[0].name == operands[1].name)
 								throw runtime_error("Wasting CPU cycles for MOV");
+							if (!hasFromAddr && !registers.contains(operands[1].name) && !operands[1].name[0].isDigit())
+								operands[1].name.prepend("(int32_t)");
 						}
 						else
 						{
@@ -332,6 +339,7 @@ int main()
 								operands[1].name.prepend("&");
 							if (operands[0].name == operands[1].name || operands[0].name + "+0" == operands[1].name)
 								throw runtime_error("Wasting CPU cycles for LEA");
+							operands[1].name = "(int32_t)(" + operands[1].name + ")";
 						}
 						funcC += operands[0].name + " = " + operands[1].name + "; //" + (isLea ? "lea" : "mov");
 						semicolon = false;
@@ -374,15 +382,19 @@ int main()
 					}
 					else if (instr.operands.count() == 0 && instr.mnemonic == "cdq")
 					{
-						//Both must be signed!
-						funcC += "edx_eax = eax; //cdq";
+						//Must be signed!
+						funcC += "edx = eax >> 31; //cdq";
 						semicolon = false;
 					}
 					else if (instr.operands.count() == 0 && mnemonic0ArgsToFn.contains(instr.mnemonic))
+					{
 						funcC += instr.mnemonic + "()";
+					}
 					/* Modyfikuje flagi */
 					else if (instr.operands.count() == 1 && mnemonic1ArgsToFn.contains(instr.mnemonic))
+					{
 						funcC += instr.mnemonic + "(" + instr.operands.at(0).getName() + ")";
+					}
 					else if (instr.operands.count() == 2 && mnemonic2ArgsToFn.contains(instr.mnemonic))
 					{
 						Instruction::Operand operands[2] = {instr.operands.at(0), instr.operands.at(1)};
@@ -438,7 +450,9 @@ int main()
 					}
 					/* Czyta flagi (jumps) */
 					else if (instr.operands.count() == 1 && mnemonicCondJmpToFn.contains(instr.mnemonic))
-						funcC += instr.mnemonic + "(" + getJump(instr.operands.at(0).name, false) + ")";
+					{
+						funcC += "if (" + instr.mnemonic + "())\n\t" + getJump(instr.operands.at(0).name, false);
+					}
 					/* FPU instructions */
 					else if (instr.mnemonic.startsWith('f'))
 					{

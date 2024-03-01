@@ -1,5 +1,4 @@
-#ifndef CONSTS_HPP
-#define CONSTS_HPP
+#pragma once
 
 #include <QString>
 #include <QMap>
@@ -18,5 +17,3 @@ struct ExternData
 	QSet<quint32> floatArgs = {};
 };
 extern const QMap<QString, ExternData> externs;
-
-#endif // CONSTS_HPP

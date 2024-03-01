@@ -49,37 +49,12 @@ struct Tests : public Application
 
 	Tests()
 	{
-		ASSERT(flags.unused1 == true);
-		ASSERT(flags.unused5 == true);
+		ASSERT(flags.u1 == true);
+		ASSERT(flags.u5 == true);
 	}
 
 	void test_registers()
 	{
-		{
-			union
-			{
-				int64_t val;
-				struct
-				{
-					int32_t lo;
-					int32_t hi;
-				};
-			} const v = {0x0123456789ABCDEF};
-
-			edx_eax = v.val;
-			COMPARE(eax, v.lo);
-			COMPARE(edx, v.hi);
-
-			//Check optimizations
-			edx_eax = edx / 2;
-			COMPARE(eax, v.hi / 2);
-			COMPARE(edx, 0);
-
-			edx_eax = 0;
-			COMPARE(eax, 0);
-			COMPARE(edx, 0);
-		}
-
 		{
 			union
 			{
@@ -144,9 +119,6 @@ struct Tests : public Application
 		COMPARE(getMSB((uint16_t)0x0000), 0);
 		COMPARE(getMSB((uint16_t)0xFFFF), 1);
 		COMPARE(getMSB((uint16_t)0x8000), 1);
-
-		COMPARE(getLSB(0b100), 0);
-		COMPARE(getLSB(0b101), 1);
 
 		const int64_t v = 0x0123456789ABCDEF;
 		COMPARE(to64i(&v), v);
@@ -250,19 +222,30 @@ struct Tests : public Application
 	void test_lahf_sahf()
 	{
 		{
+			CPU::Flags flags;
+
+			flags.setWord(0x55AA);
+			COMPARE(flags.getWord(), (0x55AA & 0x1FFF));
+
+			flags.setWord(0xAA55);
+			COMPARE(flags.getWord(), (0xAA55 & 0x1FFF));
+		}
+
+		{
 			ah = 0xFF;
 			sahf();
 
 			ah = 0x00;
 			lahf();
 
-			const CPU::Flags flags = {(uint16_t)ah};
+			CPU::Flags flags;
+			flags.setWord((uint16_t)ah);
 			ASSERT(flags.cf == true);
-			ASSERT(flags.unused1 == true);
+			ASSERT(flags.u1 == true);
 			ASSERT(flags.pf == true);
-			ASSERT(flags.unused2 == false);
+			ASSERT(flags.u2 == false);
 			ASSERT(flags.af == true);
-			ASSERT(flags.unused3 == false);
+			ASSERT(flags.u3 == false);
 			ASSERT(flags.zf == true);
 			ASSERT(flags.of == true);
 		}
@@ -274,13 +257,14 @@ struct Tests : public Application
 			ah = 0xFF;
 			lahf();
 
-			const CPU::Flags flags = {(uint16_t)ah};
+			CPU::Flags flags;
+			flags.setWord((uint16_t)ah);
 			ASSERT(flags.cf == false);
-			ASSERT(flags.unused1 == true);
+			ASSERT(flags.u1 == true);
 			ASSERT(flags.pf == false);
-			ASSERT(flags.unused2 == false);
+			ASSERT(flags.u2 == false);
 			ASSERT(flags.af == false);
-			ASSERT(flags.unused3 == false);
+			ASSERT(flags.u3 == false);
 			ASSERT(flags.zf == false);
 			ASSERT(flags.of == false);
 		}
@@ -955,7 +939,8 @@ struct Tests : public Application
 		{
 			const uint64_t v = 0x0123456789ABCDEF;
 
-			edx_eax = v;
+			edx = v >> 32;
+			eax = v & 0xFFFFFFFF;
 
 			div32(0x10000000);
 
@@ -965,7 +950,8 @@ struct Tests : public Application
 		{
 			const uint64_t v = 2500;
 
-			edx_eax = v;
+			edx = v >> 32;
+			eax = v & 0xFFFFFFFF;
 
 			div32(2);
 
@@ -975,7 +961,8 @@ struct Tests : public Application
 		{
 			const uint64_t v = 2501;
 
-			edx_eax = v;
+			edx = v >> 32;
+			eax = v & 0xFFFFFFFF;
 
 			div32(2);
 
@@ -988,7 +975,8 @@ struct Tests : public Application
 		{
 			const int64_t v = 0x0123456789ABCDEF;
 
-			edx_eax = v;
+			edx = UNSIGNED(v) >> 32;
+			eax = UNSIGNED(v) & 0xFFFFFFFF;
 
 			idiv32(0x10000000);
 
@@ -998,7 +986,8 @@ struct Tests : public Application
 		{
 			const int64_t v = -2500;
 
-			edx_eax = v;
+			edx = UNSIGNED(v) >> 32;
+			eax = UNSIGNED(v) & 0xFFFFFFFF;
 
 			idiv32(2);
 
@@ -1008,7 +997,8 @@ struct Tests : public Application
 		{
 			const int64_t v = -2501;
 
-			edx_eax = v;
+			edx = UNSIGNED(v) >> 32;
+			eax = UNSIGNED(v) & 0xFFFFFFFF;
 
 			idiv32(2);
 
@@ -1026,7 +1016,7 @@ struct Tests : public Application
 
 			mul32(v2);
 
-			COMPARE(edx_eax, (int64_t)v1 * (int64_t)v2);
+			COMPARE(getEdxEax(), (int64_t)v1 * (int64_t)v2);
 //			COMPARE(flags.cf, flags.of);
 //			ASSERT(flags.cf == true);
 		}
@@ -1038,7 +1028,7 @@ struct Tests : public Application
 
 			mul32(v2);
 
-			COMPARE(edx_eax, v1 * v2);
+			COMPARE(getEdxEax(), v1 * v2);
 //			COMPARE(flags.cf, flags.of);
 //			ASSERT(flags.cf == false);
 		}
@@ -1050,7 +1040,7 @@ struct Tests : public Application
 
 			mul32(v2);
 
-			COMPARE(UNSIGNED(edx_eax), (uint64_t)v1 * (uint64_t)v2);
+			COMPARE(UNSIGNED(getEdxEax()), (uint64_t)v1 * (uint64_t)v2);
 //			COMPARE(flags.cf, flags.of);
 //			ASSERT(flags.cf == true);
 		}
@@ -1065,7 +1055,7 @@ struct Tests : public Application
 
 			imul32(v2);
 
-			COMPARE(edx_eax, (int64_t)v1 * (int64_t)v2);
+			COMPARE(getEdxEax(), (int64_t)v1 * (int64_t)v2);
 //			COMPARE(flags.cf, flags.of);
 //			ASSERT(flags.cf == true);
 		}
@@ -1077,7 +1067,7 @@ struct Tests : public Application
 
 			imul32(v2);
 
-			COMPARE(edx_eax, v1 * v2);
+			COMPARE(getEdxEax(), v1 * v2);
 //			COMPARE(flags.cf, flags.of);
 //			ASSERT(flags.cf == false);
 		}
@@ -1089,7 +1079,7 @@ struct Tests : public Application
 
 			imul32(v2);
 
-			COMPARE(edx_eax, v1 * v2);
+			COMPARE(getEdxEax(), v1 * v2);
 //			COMPARE(flags.cf, flags.of);
 //			ASSERT(flags.cf == false);
 		}
@@ -1101,7 +1091,7 @@ struct Tests : public Application
 
 			imul32(v2);
 
-			COMPARE(edx_eax, (int64_t)v1 * (int64_t)v2);
+			COMPARE(getEdxEax(), (int64_t)v1 * (int64_t)v2);
 //			COMPARE(flags.cf, flags.of);
 //			ASSERT(flags.cf == true);
 		}

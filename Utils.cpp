@@ -11,7 +11,8 @@ AsmFile readAssemblyFile(const QString &fileName)
 	QFile f(fileName);
 	if (f.open(QFile::ReadOnly))
 	{
-		reinterpret_cast<QList<QByteArray> &>(asmF) = f.readAll().split('\n');
+		for (auto &&line : f.readAll().split('\n'))
+			asmF.push_back(std::move(line));
 		f.close();
 
 //		for (const auto &l : assembly)
@@ -23,21 +24,22 @@ AsmFile readAssemblyFile(const QString &fileName)
 //		}
 
 		QPair<QString, int> labelAndLineNumber = {QString(), -1}; //label, line
-		for (int i = 0; i < asmF.count(); ++i)
+		for (int i = 0; i < asmF.size(); ++i)
 		{
 			const QByteArray &s = asmF[i];
 			if (s.startsWith(";") /*&& s.count(';') == 1*/ && s.contains(" endp"))
 			{
 				QStringList lines;
 				if (labelAndLineNumber.first.isEmpty())
-					throw runtime_error("Zmienna \"labelAndLineNumber\" jest pusta");
+					throw runtime_error("Variable \"labelAndLineNumber\" is empty");
 				if (!s.contains(labelAndLineNumber.first.toLatin1()))
 					throw runtime_error("Zła nazwa zakańczanej funkcji: " + labelAndLineNumber.first.toStdString() + " != " + s.mid(1).left(s.length() - 6).data());
-				asmF.removeAt(labelAndLineNumber.second);
+				asmF.erase(asmF.begin() + labelAndLineNumber.second);
 				--i;
 				for (int j = labelAndLineNumber.second, k = j; j < i; ++j)
 				{
-					QByteArray line = asmF.takeAt(k);
+					QByteArray line = asmF[k];
+					asmF.erase(asmF.begin() + k);
 					int semicolon = line.indexOf(';');
 					if (semicolon > -1)
 						line.remove(semicolon, line.length() - semicolon);
@@ -53,7 +55,7 @@ AsmFile readAssemblyFile(const QString &fileName)
 					if (!last.startsWith("jmp ") && !last.startsWith("ret") && last != "call ExitProcess_wrap" && !last.startsWith('%'))
 						cerr << "Incorrect subroutine ending: " + labelAndLineNumber.first.toStdString() << endl;
 				}
-				asmF.removeAt(labelAndLineNumber.second);
+				asmF.erase(asmF.begin() + labelAndLineNumber.second);
 				asmF.subroutines.append({labelAndLineNumber.first, lines});
 				i = labelAndLineNumber.second;
 				labelAndLineNumber.first.clear();
@@ -62,7 +64,7 @@ AsmFile readAssemblyFile(const QString &fileName)
 			else if (!s.startsWith(';') && s.endsWith(";SUBROUTINE"))
 			{
 				if (!labelAndLineNumber.first.isEmpty() || labelAndLineNumber.second > -1)
-					throw runtime_error("Zmienna \"labelAndLineNumber\" nie jest pusta");
+					throw runtime_error("Variable \"labelAndLineNumber\" is not empty");
 				const int colon = s.indexOf(':');
 				if (colon > -1)
 				{
@@ -73,7 +75,7 @@ AsmFile readAssemblyFile(const QString &fileName)
 		}
 
 		labelAndLineNumber = {QString(), -1};
-		for (int i = 0; i < asmF.count(); ++i) //Wyrzucanie jumpów do switchy i wczytywanie ich do tablicy
+		for (int i = 0; i < asmF.size(); ++i) //Wyrzucanie jumpów do switchy i wczytywanie ich do tablicy
 		{
 			QByteArray s = asmF[i];
 			int semicolonIdx = s.indexOf(';');
@@ -88,14 +90,15 @@ AsmFile readAssemblyFile(const QString &fileName)
 					QString jumptable = "static const void *const " + labelAndLineNumber.first + "[] = {\n\t";
 					for (int j = labelAndLineNumber.second, k = j; j < i; ++j)
 					{
-						QByteArray line = asmF.takeAt(k).simplified();
+						QByteArray line = asmF[k].simplified();
+						asmF.erase(asmF.begin() + k);
 						if (line.startsWith(';') || line.isEmpty())
 							continue;
 						line.remove(0, 3);
 						if (line.startsWith("loc_"))
 							line.prepend("&&");
 						else if (line == "0")
-							line = "NULL";
+							line = "nullptr";
 						jumptable += "\t" + line + ",\n\t";
 					}
 					asmF.jumptables += {jumptable + "};", QString()};
@@ -112,7 +115,9 @@ AsmFile readAssemblyFile(const QString &fileName)
 					labelAndLineNumber = {QString(), -1};
 			}
 			else if (labelAndLineNumber.second > -1)
+			{
 				asmF[i] = s;
+			}
 		}
 
 		for (const auto &s : asmF.subroutines)
@@ -177,8 +182,9 @@ QByteArray getVariables(const AsmFile &asmF)
 				defines += "#define " + label + " ((int8_t *)&" + structName + "." + label + ")\n";
 			}
 		};
-		for (QByteArray line : asmF.mid(asmF.indexOf("section .bss") + 1))
+		for (auto it = find(asmF.begin(), asmF.end(), "section .bss") + 1, itEnd = asmF.end(); it != itEnd; ++it)
 		{
+			auto line = *it;
 			line = line.simplified();
 			if (line.isEmpty())
 				continue;
@@ -215,7 +221,7 @@ QByteArray getVariables(const AsmFile &asmF)
 	/* Data labels */
 	bssAndDataLabels += "struct packed {\n";
 	{
-		const auto convertHex = [](QByteArray &v) {
+		const auto maybeConvertHex = [](QByteArray &v) {
 			if (v.endsWith('h'))
 			{
 				v.chop(1);
@@ -232,97 +238,48 @@ QByteArray getVariables(const AsmFile &asmF)
 		const auto addCVar = [&structName, &label, &values, &bssAndDataLabels, &initialization, &defines] {
 			if (!values.isEmpty())
 			{
-				bool hasPointers = false /*, hasStrings = false*/;
-
-				for (auto &v : values)
+				bool hasPointers = false;
+				for (auto &[v, type] : values)
 				{
-					if (v.second == 'p')
+					if (type == 'p')
+					{
 						hasPointers = true;
-//					else if (v.second == 's')
-//						hasStrings = true;
+						break;
+					}
 				}
 				if (hasPointers)
 				{
-					for (auto &v : values)
+					for (auto &[v, type] : values)
 					{
-						switch (v.second)
+						switch (type)
 						{
-							case 'p':
+						case 'p':
+						{
+							int plusIdx = v.indexOf('+');
+							if (plusIdx > -1)
 							{
-								int plusIdx = v.first.indexOf('+');
-								if (plusIdx > -1)
+								if (v.endsWith('h'))
 								{
-									if (v.first.endsWith('h'))
-									{
-										v.first.chop(1);
-										if (v.first[++plusIdx] == '0')
-											v.first.insert(plusIdx + 1, 'x');
-										else
-											v.first.insert(plusIdx, "0x");
-									}
+									v.chop(1);
+									if (v[++plusIdx] == '0')
+										v.insert(plusIdx + 1, 'x');
+									else
+										v.insert(plusIdx, "0x");
 								}
-								break;
 							}
-							case '4':
-								if (v.first == "0x0")
-								{
-									v.first = "NULL";
-									v.second = 'p';
-								}
-								break;
+							v = "(void *)(" + v + ")";
+							break;
+						}
+						case '4':
+							if (v == "0x0")
+							{
+								v = "nullptr";
+								type = 'p';
+							}
+							break;
 						}
 					}
 				}
-
-#if TODO_STR
-				if (hasStrings)
-				{
-					QList<QPair<QString, char>> tmpVals;
-					for (auto &v : values)
-						if (v.second != '1' || tmpVals.isEmpty() || tmpVals.last().second != 's')
-						{
-							if (v.second == 's')
-							{
-								v.first.prepend('"');
-								v.first.replace("\\", "\\\\");
-							}
-							tmpVals += v;
-						}
-						else
-						{
-							if (!v.first.startsWith("0x"))
-								throw runtime_error("Byte must be in HEX");
-							bool ok;
-							uint val = v.first.toUInt(&ok, 16);
-							if (!ok)
-								throw runtime_error("Error during parsing string");
-							switch (val)
-							{
-							case '\0':
-								tmpVals.last().first += "\\x00";
-								break;
-							case '\n':
-								tmpVals.last().first += "\\n";
-								break;
-							case '\r':
-								tmpVals.last().first += "\\r";
-								break;
-							case '\'':
-								tmpVals.last().first += "'";
-								break;
-							default:
-								throw runtime_error("Error: " + QString::number(val).toStdString());
-							}
-						}
-					values.clear();
-					for (auto &v : tmpVals)
-					{
-						if (v.second == 's')
-							v.first.append('"');
-						values += v;
-					}
-				}
-#endif
 
 				bssAndDataLabels += "\tstruct packed {";
 
@@ -361,27 +318,31 @@ QByteArray getVariables(const AsmFile &asmF)
 					bssAndDataLabels += "x" + QString("%1").arg(varNum++, 2, 16, QChar('0')).toUpper() + ((arrLen > 1 || lastType == 's') ? QString("[%1];").arg(arrLen) : ";");
 				};
 
-				for (auto &v : values)
+				for (auto &[v, type] : values)
 				{
-					if (v.second == lastType)
+					if (type == lastType)
+					{
 						++arrLen;
+					}
 					else
 					{
 						flushField();
-						lastType = v.second;
+						lastType = type;
 						if (lastType == 's')
 						{
-#ifdef TODO_STR
-							arrLen = v.first.length() - v.first.count("\\r") + v.first.count("\\\\r") - v.first.count("\\n") + v.first.count("\\\\n") - v.first.count("\\x00") * 3 - v.first.count("\\\\") - 2;
-							if (v.first.endsWith("\\x00\""))
+							arrLen = v.length() - 2 + 1;
+
+							int idx = 0;
+							for (;;)
 							{
-								v.first.chop(5);
-								v.first += '"';
+								idx = v.indexOf(R"(\\)", idx);
+								if (idx < 0)
+									break;
+
+								arrLen -= 1;
+								idx += 2;
 							}
-#else
-							arrLen = v.first.length();
-							v.first = '"' + v.first.replace("\\", "\\\\") + '"';
-#endif
+
 							flushField();
 							lastType = 0;
 						}
@@ -401,9 +362,11 @@ QByteArray getVariables(const AsmFile &asmF)
 			}
 		};
 
-		const int idx = asmF.indexOf("section .text") + 1;
-		for (QByteArray line : asmF.mid(idx, asmF.indexOf("section .bss") - idx))
+		const auto itText = find(asmF.begin(), asmF.end(), "section .text") + 1;
+		const auto itBss = find(asmF.begin(), asmF.end(), "section .bss");
+		for (auto it = itText; it != itBss; ++it)
 		{
+			auto line = *it;
 			if (line.startsWith(';'))
 				continue;
 			if (!line.contains("'") || (line.indexOf(';') > -1 && line.indexOf("'") > line.indexOf(';')))
@@ -452,7 +415,7 @@ QByteArray getVariables(const AsmFile &asmF)
 				{
 					for (QByteArray v : vals)
 					{
-						convertHex(v);
+						maybeConvertHex(v);
 						for (quint32 imul = 0; imul < mul; ++imul)
 							values += {"0x" + v, '1'};
 					}
@@ -465,48 +428,71 @@ QByteArray getVariables(const AsmFile &asmF)
 					if ((line.count('\'') % 2))
 						throw runtime_error("Bad string");
 
-					QList<QByteArray> parts = line.split(',');
+					line.replace(R"(\)", R"(\\)");
 
-					bool strIsOpen = false;
-					QByteArray str;
-					for (QByteArray p : parts)
-					{
-						bool isString = false;
-						if (p.startsWith('\''))
+					QByteArray str = "\"";
+					QByteArray val;
+					auto flushVal = [&] {
+						if (val.isEmpty())
+							return;
+
+						maybeConvertHex(val);
+
+						if (val != "0")
 						{
-							isString = strIsOpen = true;
-							p.remove(0, 1);
-						}
-						if (p.endsWith('\''))
-						{
-							isString = true;
-							strIsOpen = false;
-							p.chop(1);
-						}
-						if (isString)
-						{
-							if (!str.isEmpty())
-								str += ',';
-							str += p;
-							if (!strIsOpen)
+							if (val.compare("A", Qt::CaseInsensitive) == 0)
 							{
-								values += {str, 's'};
-								str.clear();
+								str += "\\n";
+							}
+							else if (val.compare("D", Qt::CaseInsensitive) == 0)
+							{
+								str += "\\r";
+							}
+							else if (val.compare("27", Qt::CaseInsensitive) == 0)
+							{
+								str += "'";
+							}
+							else
+							{
+								throw runtime_error("Unsupported string data: " + val.toStdString());
 							}
 						}
-						else //values
+
+						val.clear();
+					};
+					bool strIsOpen = false;
+					for (auto c : as_const(line))
+					{
+						if (c == '\'')
 						{
-							p = p.replace(" ", "");
-							convertHex(p);
-							values += {"0x" + p, '1'};
+							strIsOpen = !strIsOpen;
+							continue;
+						}
+
+						if (strIsOpen)
+						{
+							str += c;
+						}
+						else
+						{
+							if (c == ',')
+							{
+								flushVal();
+								continue;
+							}
+							val += c;
 						}
 					}
+					flushVal();
+					str += "\"";
+
+					values += {str, 's'};
 				}
 				break;
 			case 'w': //only values
 				for (QByteArray v : vals)
 				{
-					convertHex(v);
+					maybeConvertHex(v);
 					for (quint32 imul = 0; imul < mul; ++imul)
 						values += {"0x" + v, '2'};
 				}
@@ -528,7 +514,7 @@ QByteArray getVariables(const AsmFile &asmF)
 						}
 						else
 						{
-							convertHex(v);
+							maybeConvertHex(v);
 							for (quint32 imul = 0; imul < mul; ++imul)
 								values += {"0x" + v, '4'};
 						}
@@ -566,4 +552,10 @@ QString bitsStrfromSize(quint32 size, const QString &suffix)
 		default:
 			throw runtime_error("Unknown size: " + to_string(size));
 	}
+}
+
+QByteArray &operator +=(QByteArray &arr, const QString &in)
+{
+	arr += in.toLatin1();
+	return arr;
 }

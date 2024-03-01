@@ -1,3 +1,5 @@
+void *main_game_thread, *audio_game_thread;
+
 extern "C" void nfs2seEntrypoint()
 {
 	Game game, audio;
@@ -45,7 +47,6 @@ extern "C" void wrap_stdcall4(Game &game, void (*func)(Game &), int32_t arg0, in
 
 /* DInput */
 
-#ifndef TESTS
 #define WrapFunction1Arg(func_name) \
 	extern "C" int32_t func_name(int32_t arg0); \
 	extern "C" void func_name##_wrap(Game &game) \
@@ -107,7 +108,6 @@ WrapFunction3Arg(Start)
 WrapFunction1Arg(Stop)
 WrapFunction1Arg(Download)
 WrapFunction1Arg(Unload)
-#endif
 
 /* External variables (as pointers) */
 

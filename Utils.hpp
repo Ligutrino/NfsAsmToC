@@ -1,10 +1,11 @@
-#ifndef UTILS_HPP
-#define UTILS_HPP
+#pragma once
 
 #include <QStringList>
 #include <QByteArray>
 
-struct AsmFile : public QList<QByteArray>
+#include <deque>
+
+struct AsmFile : public std::deque<QByteArray>
 {
 	QList<QPair<QString, QStringList>> subroutines; //label, code
 	QList<QPair<QString, QString>> jumptables;
@@ -14,4 +15,4 @@ QByteArray getVariables(const AsmFile &asmF);
 
 QString bitsStrfromSize(quint32 size, const QString &suffix = "i");
 
-#endif // UTILS_HPP
+QByteArray &operator +=(QByteArray &arr, const QString &in);
