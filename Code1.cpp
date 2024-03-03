@@ -199,9 +199,9 @@ struct CPU
 	uint8_t *stack;
 
 	union { int32_t eax = 0; int16_t  ax; struct { int8_t al; int8_t ah; }; };
+	union { int32_t ebx = 0; int16_t  bx; struct { int8_t bl; int8_t bh; }; };
 	union { int32_t ecx = 0; int16_t  cx; struct { int8_t cl; int8_t ch; }; };
 	union { int32_t edx = 0; int16_t  dx; struct { int8_t dl; int8_t dh; }; };
-	union { int32_t ebx = 0; int16_t  bx; struct { int8_t bl; int8_t bh; }; };
 	union { int32_t esp = 0; int16_t  sp; };
 	union { int32_t ebp = 0; int16_t  bp; };
 	union { int32_t esi = 0; int16_t  si; };
