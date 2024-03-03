@@ -4,10 +4,9 @@
 
 #include <cstdio>
 
-#if 0
-#define ARRAY_COUNT(arr) \
-	(sizeof(arr) / sizeof(*arr))
-#endif
+static_assert(FPU::C0 == 0b0000000100000000, "Wrong FPU::C0 value");
+static_assert(FPU::C2 == 0b0000010000000000, "Wrong FPU::C2 value");
+static_assert(FPU::C3 == 0b0100000000000000, "Wrong FPU::C3 value");
 
 #define ASSERT(expr) \
 	if (!(expr)) \
@@ -1443,6 +1442,7 @@ struct Tests : public Application
 		{
 			ax = 0xFFFF;
 			finit();
+			COMPARE(fpu.status.flags, 0);
 			fnstsw(ax);
 			sahf();
 			ASSERT(flags.cf == false);
@@ -1452,9 +1452,7 @@ struct Tests : public Application
 		{
 			ax = 0x0000;
 			finit();
-			fpu.status.c0 = true;
-			fpu.status.c2 = true;
-			fpu.status.c3 = true;
+			fpu.status.flags = FPU::C0 | FPU::C2 | FPU::C3;
 			fnstsw(ax);
 			sahf();
 			ASSERT(flags.cf == true);
@@ -1464,7 +1462,7 @@ struct Tests : public Application
 		{
 			ax = 0x0000;
 			finit();
-			fpu.status.c0 = true;
+			fpu.status.flags = FPU::C0;
 			fnstsw(ax);
 			sahf();
 			ASSERT(flags.cf == true);
@@ -1474,7 +1472,7 @@ struct Tests : public Application
 		{
 			ax = 0x0000;
 			finit();
-			fpu.status.c2 = true;
+			fpu.status.flags = FPU::C2;
 			fnstsw(ax);
 			sahf();
 			ASSERT(flags.cf == false);
@@ -1484,12 +1482,35 @@ struct Tests : public Application
 		{
 			ax = 0x0000;
 			finit();
-			fpu.status.c3 = true;
+			fpu.status.flags = FPU::C3;
 			fnstsw(ax);
 			sahf();
 			ASSERT(flags.cf == false);
 			ASSERT(flags.pf == false);
 			ASSERT(flags.zf == true);
+		}
+	}
+	void test_fpu_cmp()
+	{
+		{
+			finit();
+			fpu.compare(5.0, 5.0);
+			COMPARE(fpu.status.flags & (FPU::C0 | FPU::C2 | FPU::C3), FPU::C3);
+		}
+		{
+			finit();
+			fpu.compare(1.0, -1.0);
+			COMPARE(fpu.status.flags & (FPU::C0 | FPU::C2 | FPU::C3), 0x0000);
+		}
+		{
+			finit();
+			fpu.compare(-1.0, 1.0);
+			COMPARE(fpu.status.flags & (FPU::C0 | FPU::C2 | FPU::C3), FPU::C0);
+		}
+		{
+			finit();
+			fpu.compare(numeric_limits<double>::quiet_NaN(), numeric_limits<double>::quiet_NaN());
+			COMPARE(fpu.status.flags & (FPU::C0 | FPU::C2 | FPU::C3), FPU::C0 | FPU::C2 | FPU::C3);
 		}
 	}
 	void test_fpu_store()
@@ -1657,6 +1678,7 @@ int main()
 	RUN_TEST(cmpsb);
 
 	RUN_TEST(fpu_status);
+	RUN_TEST(fpu_cmp);
 	RUN_TEST(fpu_store);
 	RUN_TEST(fpu_get_from_addr);
 	RUN_TEST(fpu_mul);

@@ -70,6 +70,10 @@ union Float32
 
 struct FPU
 {
+	static constexpr uint16_t C0 = 0b0000000100000000;
+	static constexpr uint16_t C2 = 0b0000010000000000;
+	static constexpr uint16_t C3 = 0b0100000000000000;
+
 	FPU()
 	{
 		init();
@@ -78,7 +82,7 @@ struct FPU
 	FnInl(void) init()
 	{
 		control.word = 0x037F;
-		status.word  = 0x0000;
+		status.flags = 0x0000;
 	}
 
 	/* Store double and float as integers to prevent unaligned memory access, e.g. on VFP */
@@ -102,82 +106,45 @@ struct FPU
 
 	FnInl(void) push(const double val)
 	{
-		regs[--status.top] = val;
+		status.top = (status.top - 1) & 0x7;
+		regs[status.top] = val;
 	}
 	FnInl(void) pop()
 	{
-		++status.top;
+		status.top = (status.top + 1) & 0x7;
 	}
 
 	FnInl(void) compare(const double val1, const double val2)
 	{
 		if (val1 == val2)
 		{
-			status.c3 = true;
-			status.c2 = false;
-			status.c0 = false;
+			status.flags = C3;
 		}
 		else if (val1 > val2)
 		{
-			status.c3 = false;
-			status.c2 = false;
-			status.c0 = false;
+			status.flags = 0x0000;
 		}
 		else if (val1 < val2)
 		{
-			status.c3 = false;
-			status.c2 = false;
-			status.c0 = true;
+			status.flags = C0;
 		}
 		else
 		{
-			status.c3 = true;
-			status.c2 = true;
-			status.c0 = true;
+			status.flags = C3 | C2 | C0;
 		}
 	}
 
 	double regs[8]; //Real x87 has 80-bit (long double) registers
 
-	union
+	struct
 	{
 		uint16_t word;
-		struct
-		{
-			uint8_t im      : 1;
-			uint8_t dm      : 1;
-			uint8_t zm      : 1;
-			uint8_t om      : 1;
-			uint8_t um      : 1;
-			uint8_t pm      : 1;
-			uint8_t unused1 : 2;
-			uint8_t pc      : 2;
-			uint8_t rc      : 2;
-			uint8_t ic      : 1;
-			uint8_t unused2 : 3;
-		};
 	} control;
 
-	union
+	struct
 	{
-		uint16_t word;
-		struct
-		{
-			uint8_t ie  : 1;
-			uint8_t de  : 1;
-			uint8_t ze  : 1;
-			uint8_t oe  : 1;
-			uint8_t ue  : 1;
-			uint8_t pe  : 1;
-			uint8_t sf  : 1;
-			uint8_t es  : 1;
-			uint8_t c0  : 1;
-			uint8_t c1  : 1;
-			uint8_t c2  : 1;
-			uint8_t top : 3;
-			uint8_t c3  : 1;
-			uint8_t b   : 1;
-		};
+		uint16_t flags; //Doesn't contain "top" value, because it's not needed here
+		uint16_t top;
 	} status;
 };
 
@@ -760,7 +727,7 @@ struct Application : public CPU
 
 	FnInl(void) fnstsw(int16_t &val)
 	{
-		val = fpu.status.word;
+		val = fpu.status.flags;
 	}
 
 	FnInl(void) fstcw(int16_t &val)
