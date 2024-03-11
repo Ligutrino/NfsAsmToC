@@ -1,10 +1,12 @@
 #include <byteswap.h>
 
 #include <type_traits>
+#include <algorithm>
 #include <utility>
 #include <limits>
 #include <new>
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -19,6 +21,9 @@ using namespace std;
 	#error "This game is compatible only with 32-bit CPUs!"
 #endif
 #if defined(i386) || defined(__i386__) || defined(__i386) || defined(_M_IX86)
+	#define CPU_X86
+#endif
+#ifdef CPU_X86
 	#define MAYBE_VOLATILE
 #else
 	#define MAYBE_VOLATILE volatile // Prevent unaligned memory access by e.g. VFP
@@ -57,17 +62,6 @@ using namespace std;
 #define packed \
 	__attribute__((__packed__))
 
-union Float64
-{
-	int64_t i;
-	double f;
-};
-union Float32
-{
-	int32_t i;
-	float f;
-};
-
 struct FPU
 {
 	static constexpr uint16_t C0 = 0b0000000100000000;
@@ -85,18 +79,15 @@ struct FPU
 		status.flags = 0x0000;
 	}
 
-	/* Store double and float as integers to prevent unaligned memory access, e.g. on VFP */
-	FnInl(void) store(int64_t &val)
+	FnInl(void) store(double &val)
 	{
-		MAYBE_VOLATILE Float64 v;
-		v.f = st(0);
-		val = v.i;
+		assert((uintptr_t)&val % 4 == 0);
+		val = st(0);
 	}
-	FnInl(void) store(int32_t &val)
+	FnInl(void) store(float &val)
 	{
-		MAYBE_VOLATILE Float32 v;
-		v.f = st(0);
-		val = v.i;
+		assert((uintptr_t)&val % 4 == 0);
+		val = st(0);
 	}
 
 	FnInl(double &) st(const int32_t idx)
@@ -263,6 +254,18 @@ struct Application : public CPU
 	}
 
 	template<typename T>
+	static FnInl(double &) to64f(const T addr)
+	{
+		assert((uintptr_t)addr % 4 == 0);
+		return *(double *)addr;
+	}
+	template<typename T>
+	static FnInl(float &) to32f(const T addr)
+	{
+		assert((uintptr_t)addr % 4 == 0);
+		return *(float *)addr;
+	}
+	template<typename T>
 	static FnInl(int64_t &) to64i(const T addr)
 	{
 		return *(int64_t *)addr;
@@ -281,22 +284,6 @@ struct Application : public CPU
 	static FnInl(int8_t &) to8i(const T addr)
 	{
 		return *(int8_t *)addr;
-	}
-
-	/* Copy double or float to prevent unaligned memory access, e.g. by VFP */
-	template<typename T>
-	static FnInl(double) get64f(const T addr)
-	{
-		MAYBE_VOLATILE Float64 v;
-		v.i = *(uint64_t *)addr;
-		return v.f;
-	}
-	template<typename T>
-	static FnInl(float) get32f(const T addr)
-	{
-		MAYBE_VOLATILE Float32 v;
-		v.i = *(uint32_t *)addr;
-		return v.f;
 	}
 
 	FnInl(int64_t) getEdxEax()
@@ -767,11 +754,12 @@ struct Application : public CPU
 	}
 
 	template<typename T>
-	FnInl(void) fild(const T &valIn)
+	FnInl(void) fild(const T &val)
 	{
-		static_assert(!is_floating_point<decay_t<decltype(valIn)>>::value, "FILD requires integer!");
-		const MAYBE_VOLATILE auto val = valIn;
-		fpu.push(val);
+		static_assert(!is_floating_point<decay_t<decltype(val)>>::value, "FILD requires integer!");
+		alignas(max<size_t>(sizeof(T), 4)) MAYBE_VOLATILE const auto valAligned = val;
+		assert((uintptr_t)&valAligned % 4 == 0);
+		fpu.push(valAligned);
 	}
 	template<typename T>
 	FnInl(void) fld(const T val)
@@ -792,9 +780,9 @@ struct Application : public CPU
 		fpu.pop();
 	}
 	template<typename T>
-	FnInl(void) fstp(T &addr)
+	FnInl(void) fstp(T &val)
 	{
-		fpu.store(addr);
+		fpu.store(val);
 		fpu.pop();
 	}
 	FnInl(void) fstp_st(const int32_t num)
@@ -803,9 +791,9 @@ struct Application : public CPU
 		fpu.pop();
 	}
 	template<typename T>
-	FnInl(void) fst(T &addr)
+	FnInl(void) fst(T &val)
 	{
-		fpu.store(addr);
+		fpu.store(val);
 	}
 	FnInl(void) fst_st(const int32_t num)
 	{

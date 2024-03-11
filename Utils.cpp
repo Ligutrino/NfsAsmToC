@@ -174,12 +174,21 @@ QByteArray getVariables(const AsmFile &asmF)
 		const QByteArray structName = "_bss";
 		QByteArray defines;
 		quint32 bytes = 0;
-		QString label;
-		const auto addCVar = [&structName, &bssAndDataLabels, &label, &bytes, &defines] {
+		quint32 allBytes = 0;
+		QString label, prevLabel;
+		const auto addCVar = [&structName, &bssAndDataLabels, &label, &prevLabel, &bytes, &allBytes, &defines] {
 			if (!label.isEmpty())
 			{
+				const quint32 modulo4 = allBytes % 4;
+				if (modulo4 != 0 && (label.startsWith("flt_") || label.startsWith("dbl_") || label == "dword_5A179C"))
+				{
+					const quint32 bytesAlign = 4 - modulo4;
+					bssAndDataLabels += label + "_align[" + QString::number(bytesAlign) + "],\n\t";
+					allBytes += bytesAlign;
+				}
 				bssAndDataLabels += label + "[" + QString::number(bytes) + "],\n\t";
 				defines += "#define " + label + " ((int8_t *)&" + structName + "." + label + ")\n";
+				allBytes += bytes;
 			}
 		};
 		for (auto it = find(asmF.begin(), asmF.end(), "section .bss") + 1, itEnd = asmF.end(); it != itEnd; ++it)
@@ -193,6 +202,7 @@ QByteArray getVariables(const AsmFile &asmF)
 			{
 				addCVar();
 				bytes = 0;
+				prevLabel = label;
 				label = line.mid(0, colonIdx);
 				line = line.remove(0, colonIdx + 2);
 			}
@@ -215,7 +225,7 @@ QByteArray getVariables(const AsmFile &asmF)
 		}
 		addCVar();
 		bssAndDataLabels.chop(3);
-		bssAndDataLabels += ";\n\n" + defines + "\n} static " + structName + ";\n\n";
+		bssAndDataLabels += ";\n\n" + defines + "\n} static " + structName + " alignas(4);\n\n";
 	}
 
 	/* Data labels */
@@ -234,8 +244,9 @@ QByteArray getVariables(const AsmFile &asmF)
 		QString label;
 		QList<QPair<QByteArray, char>> values;
 		QByteArray initialization, defines;
+		quint32 allBytes = 0;
 
-		const auto addCVar = [&structName, &label, &values, &bssAndDataLabels, &initialization, &defines] {
+		const auto addCVar = [&structName, &label, &values, &bssAndDataLabels, &initialization, &defines, &allBytes] {
 			if (!values.isEmpty())
 			{
 				bool hasPointers = false;
@@ -281,36 +292,52 @@ QByteArray getVariables(const AsmFile &asmF)
 					}
 				}
 
+				quint32 modulo4 = allBytes % 4;
+				if (modulo4 != 0 && (label.startsWith("flt_") || label.startsWith("dbl_")))
+				{
+					const quint32 bytesAlign = 4 - modulo4;
+					bssAndDataLabels += "\tstruct packed {int8_t " + label + "_align[" + QString::number(bytesAlign) + "];};\n";
+					initialization += "\t{}, /* align */\n";
+					allBytes += bytesAlign;
+				}
+
 				bssAndDataLabels += "\tstruct packed {";
 
 				quint32 varNum = 0, arrLen = 0;
 				char lastType = 0;
 
-				const auto flushField = [&lastType, &varNum, &arrLen, &bssAndDataLabels] {
+				const auto flushField = [&lastType, &varNum, &arrLen, &bssAndDataLabels, &allBytes] {
 					if (lastType == 0)
 						return;
 					switch (lastType)
 					{
 					case '1':
 						bssAndDataLabels += "int8_t ";
+						allBytes += arrLen;
 						break;
 					case '2':
 						bssAndDataLabels += "int16_t ";
+						allBytes += arrLen * 2;
 						break;
 					case '4':
 						bssAndDataLabels += "int32_t ";
+						allBytes += arrLen * 4;
 						break;
 					case 'f':
 						bssAndDataLabels += "float ";
+						allBytes += arrLen * 4;
 						break;
 					case 'd':
 						bssAndDataLabels += "double ";
+						allBytes += arrLen * 8;
 						break;
 					case 'p':
 						bssAndDataLabels += "void *";
+						allBytes += arrLen * 4;
 						break;
 					case 's':
 						bssAndDataLabels += "char ";
+						allBytes += arrLen;
 						break;
 					default:
 						throw runtime_error("Unsupported type: " + string(1, lastType));
@@ -342,6 +369,9 @@ QByteArray getVariables(const AsmFile &asmF)
 								arrLen -= 1;
 								idx += 2;
 							}
+
+							if (label == "binaryGameVersion")
+								arrLen += 7; // For CPP version string
 
 							flushField();
 							lastType = 0;
@@ -532,7 +562,7 @@ QByteArray getVariables(const AsmFile &asmF)
 		}
 		addCVar();
 
-		bssAndDataLabels += "\n" + defines + "\n} static " + structName + " = {\n" + initialization + "};\n";
+		bssAndDataLabels += "\n" + defines + "\n} static " + structName + " alignas(4) = {\n" + initialization + "};\n";
 	}
 	return bssAndDataLabels;
 }

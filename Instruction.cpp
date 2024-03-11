@@ -8,9 +8,9 @@ QString Instruction::Operand::getBitsStrFromSize() const
 {
 	return bitsStrfromSize(size, QString());
 }
-QString Instruction::Operand::getName() const
+QString Instruction::Operand::getName(bool isFloat) const
 {
-	return QString(name).replace("###", bitsStrfromSize(size));
+	return QString(name).replace("###", bitsStrfromSize(size, isFloat ? "f" : "i"));
 }
 
 void Instruction::Operand::repairName()

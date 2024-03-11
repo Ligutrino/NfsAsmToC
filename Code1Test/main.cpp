@@ -1520,7 +1520,7 @@ struct Tests : public Application
 
 			finit();
 			fld(12.3);
-			fst(to64i(&a));
+			fst(to64f(&a));
 
 			COMPARE_FLT(a, 12.3);
 		}
@@ -1529,7 +1529,7 @@ struct Tests : public Application
 
 			finit();
 			fld(12.3f);
-			fst(to32i(&a));
+			fst(to32f(&a));
 
 			COMPARE_FLT(a, 12.3f);
 		}
@@ -1541,8 +1541,8 @@ struct Tests : public Application
 			double a;
 
 			finit();
-			fld(get64f(&val));
-			fst(to64i(&a));
+			fld(to64f(&val));
+			fst(to64f(&a));
 
 			COMPARE_FLT(a, val);
 		}
@@ -1551,8 +1551,8 @@ struct Tests : public Application
 			float a;
 
 			finit();
-			fld(get32f(&val));
-			fst(to32i(&a));
+			fld(to32f(&val));
+			fst(to32f(&a));
 
 			COMPARE_FLT(a, val);
 		}
@@ -1564,7 +1564,7 @@ struct Tests : public Application
 			finit();
 			fild(15);
 			fmul(2.5f);
-			fst(to32i(&f));
+			fst(to32f(&f));
 			COMPARE_FLT(f, 37.5f);
 		}
 		{
@@ -1572,7 +1572,7 @@ struct Tests : public Application
 			finit();
 			fild(15);
 			fmul(2.5);
-			fst(to64i(&f));
+			fst(to64f(&f));
 			COMPARE_FLT(f, 37.5);
 		}
 		{
@@ -1581,9 +1581,9 @@ struct Tests : public Application
 			fild(15);
 			fld(2.5);
 			fmul_st(0, 1);
-			fstp(to64i(&f));
+			fstp(to64f(&f));
 			COMPARE_FLT(f, 37.5);
-			fst(to64i(&f));
+			fst(to64f(&f));
 			COMPARE_FLT(f, 15.0);
 		}
 	}
@@ -1595,19 +1595,19 @@ struct Tests : public Application
 		fld(8.3);
 		fld(3.7);
 
-		fst(to64i(&f));
+		fst(to64f(&f));
 		COMPARE_FLT(f, 3.7);
-		fst(to64i(&f));
+		fst(to64f(&f));
 		COMPARE_FLT(f, 3.7);
 
 		fxch_st(2);
 
-		fst(to64i(&f));
+		fst(to64f(&f));
 		COMPARE_FLT(f, 4.5);
 
 		fxch_st(1);
 
-		fst(to64i(&f));
+		fst(to64f(&f));
 		COMPARE_FLT(f, 8.3);
 	}
 	void test_fpu_chs()
@@ -1617,7 +1617,7 @@ struct Tests : public Application
 			finit();
 			fld(10.5);
 			fchs();
-			fst(to64i(&f));
+			fst(to64f(&f));
 			COMPARE_FLT(f, -10.5);
 		}
 		{
@@ -1625,7 +1625,7 @@ struct Tests : public Application
 			finit();
 			fld(-10.5);
 			fchs();
-			fst(to64i(&f));
+			fst(to64f(&f));
 			COMPARE_FLT(f, 10.5);
 		}
 	}

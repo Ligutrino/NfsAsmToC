@@ -486,11 +486,7 @@ int main()
 										instr.mnemonic == "fst"  ||
 										instr.mnemonic == "fstp"
 									);
-									funcC += "(";
-									if (isFloat && !isStore)
-										funcC += operand.name.replace("to###", "get" + bitsStrfromSize(operand.size, "f"));
-									else
-										funcC += operand.getName();
+									funcC += "(" + operand.getName(isFloat);
 								}
 								funcC += ")";
 								break;

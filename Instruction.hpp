@@ -7,7 +7,7 @@ struct Instruction
 	struct Operand
 	{
 		QString getBitsStrFromSize() const;
-		QString getName() const;
+		QString getName(bool isFloat = false) const;
 
 		void repairName();
 
