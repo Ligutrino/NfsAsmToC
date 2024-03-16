@@ -63,6 +63,7 @@ const QMap<QString, ExternData> externs = {
 	{"WrapperCreateWindow", {1, ExternData::STDCALL}},
 	{"fetchTrackRecords", {3, ExternData::WATCOM_FASTCALL}}, //modified (original: 2 args)
 	{"WrapperInit", {}},
+	{"processAxes", {1, ExternData::WATCOM_FASTCALL}},
 	{"startTimer", {}},
 	{"stopTimer", {}},
 

@@ -119,10 +119,16 @@ WrapFunction1Arg(Unload)
 void **dword_4DDA70 = (void **)&_data.dword_4DDA70, **dword_5637CC = (void **)&_bss.dword_5637CC, **dword_5637D8 = (void **)&_bss.dword_5637D8;
 void *dword_4DB1B0 = (void *)&_data.dword_4DB1B0, *dword_5637A0 = (void *)&_bss.dword_5637A0;
 
+#undef dword_557540
+void *dword_557540 = (void *)&_bss.dword_557540;
+
 #undef mousePositionX
 #undef mousePositionY
 void *mousePositionX = (void *)&_bss.mousePositionX;
 void *mousePositionY = (void *)&_bss.mousePositionY;
+
+#undef inControlAssignMode
+void *inControlAssignMode = (void *)&_data.inControlAssignMode;
 
 #undef binaryGameVersion
 void *binaryGameVersion = (void *)&_data.binaryGameVersion;
