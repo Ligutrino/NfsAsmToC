@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
+#include <cstring>
 #include <cmath>
 
 using namespace std;
@@ -17,9 +19,46 @@ using namespace std;
 #if !defined(__BYTE_ORDER) || !defined(__LITTLE_ENDIAN) || (__BYTE_ORDER != __LITTLE_ENDIAN)
 	#error "This game is compatible only with little-endian CPUs!"
 #endif
-#if !defined(__WORDSIZE) || (__WORDSIZE != 32)
-	#error "This game is compatible only with 32-bit CPUs!"
+#if !defined(__WORDSIZE) || (__WORDSIZE != 32 && __WORDSIZE != 64)
+	#error "This game is compatible only with 32-bit or 64-bit CPUs!"
 #endif
+#if __WORDSIZE == 64
+	/* 64-bit host: the game still uses 32-bit addresses. All memory visible to the game lives
+	 * in a "guest arena" mapped at a fixed address below 2 GiB, and code addresses visible to
+	 * the game are 32-bit function IDs resolved through a table. */
+	#define NFS_GUEST_ARENA
+#endif
+
+#ifdef NFS_GUEST_ARENA
+	#define NFS_ARENA_BASE   0x10000000u
+	#define NFS_ARENA_SIZE   0x40000000u
+	#define NFS_FN_BASE      0x01000000u
+	#define NFS_PAGE_ALIGN(x) (((uintptr_t)(x) + 0xFFFFu) & ~(uintptr_t)0xFFFFu)
+
+	extern "C" int nfs_guest_arena_init(uintptr_t base, uintptr_t size, uintptr_t heapOffset);
+	extern "C" void *nfs_guest_malloc(size_t size);
+	extern "C" void nfs_guest_free(void *ptr);
+	extern "C" void nfsCallFn(void *game, uint32_t fnId);
+
+	typedef uint32_t gptr_t;
+	typedef uintptr_t nfsarg_t;
+	#define GADDR(x) ((gptr_t)(uintptr_t)(x))
+	#define GFN(x) ((gptr_t)(NFS_FN_BASE + FNIDX_##x))
+	#define GNULL 0u
+	#define FN(x) ((int32_t)(NFS_FN_BASE + FNIDX_##x))
+	#define NFS_BSS_ADDR NFS_ARENA_BASE
+#else
+	typedef void *gptr_t;
+	typedef int32_t nfsarg_t;
+	#define GADDR(x) ((void *)(x))
+	#define GFN(x) ((void *)(x))
+	#define GNULL nullptr
+	#define FN(x) ((int32_t)(x))
+#endif
+
+/* Arguments for external (wrapper) functions, read from the game stack */
+#define ARG32(addr) ((nfsarg_t)*(uint32_t *)Application::hptr(addr))
+#define ARGF(addr) (*(float *)Application::hptr(addr))
 #if defined(i386) || defined(__i386__) || defined(__i386) || defined(_M_IX86)
 	#define CPU_X86
 #endif
@@ -144,14 +183,23 @@ struct CPU
 	CPU()
 	{
 		const size_t stack_size = 1 << 20;
+#ifdef NFS_GUEST_ARENA
+		stack = (uint8_t *)nfs_guest_malloc(stack_size);
+		esp = (int32_t)(uintptr_t)stack + stack_size;
+#else
 		stack = (uint8_t *)malloc(stack_size);
 		esp = (int32_t)stack + stack_size;
+#endif
 
 		flags.setWord(0x0202);
 	}
 	~CPU()
 	{
+#ifdef NFS_GUEST_ARENA
+		nfs_guest_free(stack);
+#else
 		free(stack);
+#endif
 	}
 
 	uint8_t *stack;
@@ -243,8 +291,23 @@ struct CPU
 	FPU fpu;
 };
 
+template<typename T> using IntToPtr = enable_if_t<is_integral<T>::value, void *>;
+template<typename T> using IfIntegralVoid = enable_if_t<is_integral<T>::value>;
+
 struct Application : public CPU
 {
+	/* Convert a game (guest) address to a host pointer */
+	template<typename T>
+	static FnInl(void *) hptr(T *addr)
+	{
+		return (void *)addr;
+	}
+	template<typename T>
+	static FnInl(IntToPtr<T>) hptr(const T addr)
+	{
+		return (void *)(uintptr_t)(uint32_t)addr;
+	}
+
 	/* AF and PF flags are ignored */
 
 	template<typename T>
@@ -256,34 +319,34 @@ struct Application : public CPU
 	template<typename T>
 	static FnInl(double &) to64f(const T addr)
 	{
-		assert((uintptr_t)addr % 4 == 0);
-		return *(double *)addr;
+		assert((uintptr_t)hptr(addr) % 4 == 0);
+		return *(double *)hptr(addr);
 	}
 	template<typename T>
 	static FnInl(float &) to32f(const T addr)
 	{
-		assert((uintptr_t)addr % 4 == 0);
-		return *(float *)addr;
+		assert((uintptr_t)hptr(addr) % 4 == 0);
+		return *(float *)hptr(addr);
 	}
 	template<typename T>
 	static FnInl(int64_t &) to64i(const T addr)
 	{
-		return *(int64_t *)addr;
+		return *(int64_t *)hptr(addr);
 	}
 	template<typename T>
 	static FnInl(int32_t &) to32i(const T addr)
 	{
-		return *(int32_t *)addr;
+		return *(int32_t *)hptr(addr);
 	}
 	template<typename T>
 	static FnInl(int16_t &) to16i(const T addr)
 	{
-		return *(int16_t *)addr;
+		return *(int16_t *)hptr(addr);
 	}
 	template<typename T>
 	static FnInl(int8_t &) to8i(const T addr)
 	{
-		return *(int8_t *)addr;
+		return *(int8_t *)hptr(addr);
 	}
 
 	FnInl(int64_t) getEdxEax()
@@ -341,10 +404,24 @@ struct Application : public CPU
 	}
 
 	template<typename T>
+	FnInl(void) callAddr(T *addr)
+	{
+		((void(*)(void *))addr)(this);
+	}
+	template<typename T>
+	FnInl(IfIntegralVoid<T>) callAddr(const T addr)
+	{
+#ifdef NFS_GUEST_ARENA
+		nfsCallFn(this, (uint32_t)addr);
+#else
+		((void(*)(void *))addr)(this);
+#endif
+	}
+	template<typename T>
 	FnInl(void) call(const T addr)
 	{
 		esp -= 4;
-		((void(*)(void *))addr)(this);
+		callAddr(addr);
 		esp += 4;
 	}
 
@@ -359,6 +436,11 @@ struct Application : public CPU
 		flags.of = flags.cf = 0;
 	}
 
+	template<typename T>
+	FnInl(void) push32(T *val)
+	{
+		push32((int32_t)(uintptr_t)val);
+	}
 	template<typename T>
 	FnInl(void) push32(const T val)
 	{
@@ -658,44 +740,44 @@ struct Application : public CPU
 
 	FnInl(void) movsb()
 	{
-		*(int8_t *)edi = *(int8_t *)esi;
+		to8i(edi) = to8i(esi);
 		esi += 1;
 		edi += 1;
 	}
 	FnInl(void) movsw()
 	{
-		*(int16_t *)edi = *(int16_t *)esi;
+		to16i(edi) = to16i(esi);
 		esi += 2;
 		edi += 2;
 	}
 	FnInl(void) movsd()
 	{
-		*(int32_t *)edi = *(int32_t *)esi;
+		to32i(edi) = to32i(esi);
 		esi += 4;
 		edi += 4;
 	}
 
 	FnInl(void) stosb()
 	{
-		*(int8_t *)edi = al;
+		to8i(edi) = al;
 		edi += 1;
 	}
 	FnInl(void) stosd()
 	{
-		*(int32_t *)edi = eax;
+		to32i(edi) = eax;
 		edi += 4;
 	}
 
 	FnInl(void) scasb()
 	{
-		const int8_t val = al - *(int8_t *)edi;
+		const int8_t val = al - to8i(edi);
 		set_ZF_SF_flags(val);
 		edi += 1;
 	} //TODO: OF, CF, but not needed
 
 	FnInl(void) cmpsb()
 	{
-		cmp(*(int8_t *)esi, *(int8_t *)edi);
+		cmp(to8i(esi), to8i(edi));
 		esi += 1;
 		edi += 1;
 	}

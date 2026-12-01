@@ -4,6 +4,8 @@
 #include <QDebug>
 #include <QFile>
 #include <QMap>
+#include <QRegularExpression>
+#include <QSet>
 
 #include <iostream>
 using namespace std;
@@ -41,6 +43,19 @@ int main()
 	}
 	f.putChar('\n');
 
+	QSet<QString> subroutineNames;
+	for (const auto &[label, code] : subroutines)
+		subroutineNames.insert(label);
+
+	f.write("enum NfsFnIdx : uint32_t\n{\n");
+	for (const auto &[label, code] : subroutines)
+		f.write("\tFNIDX_" + label.toLatin1() + ",\n");
+	f.write("\tNFS_STATIC_FN_COUNT\n};\n");
+	f.write("static void (*const nfsStaticFns[])(Game *) =\n{\n");
+	for (const auto &[label, code] : subroutines)
+		f.write("\t" + label.toLatin1() + ",\n");
+	f.write("};\n\n");
+
 	f.write(getVariables(asmF));
 	f.putChar('\n');
 	for (auto it = externs.begin(); it != externs.end(); ++it)
@@ -65,7 +80,7 @@ int main()
 		}
 #endif
 		for (quint32 i = 0; i < e.numArgs; ++i)
-			line += (e.floatArgs.contains(i) ? "float" : "int32_t") + QString(" arg%1, ").arg(i);
+			line += (e.floatArgs.contains(i) ? "float" : "nfsarg_t") + QString(" arg%1, ").arg(i);
 		if (e.callingConvention == ExternData::CDECL_VARARG)
 			line += "...";
 		else if (e.numArgs)
@@ -289,15 +304,15 @@ int main()
 								{
 									if (operand == "DispatchMessageA_wrap" || operand == "iSNDdirectserve_" || operand == "DirectInputCreateA_wrap" || operand == "fetchTrackRecords")
 									{
-										funcC += "(int32_t)this, ";
+										funcC += "(nfsarg_t)this, ";
 										--numArgs;
 									}
 									if (e.callingConvention == ExternData::WATCOM_FASTCALL)
 									{
 										if (numArgs == 1)
-											funcC += "eax";
+											funcC += "(nfsarg_t)(uint32_t)eax";
 										else if (numArgs == 2)
-											funcC += "eax, edx";
+											funcC += "(nfsarg_t)(uint32_t)eax, (nfsarg_t)(uint32_t)edx";
 										else
 											throw runtime_error("Unsuported argument count for watcom fastcall");
 									}
@@ -305,7 +320,7 @@ int main()
 									{
 										quint32 moreArgs = operand == "fscanf_wrap" ? 1 : 0; //"fscanf" in this game requires 3 argument (int pointer as third argument)
 										for (quint32 i = 0; i < numArgs + moreArgs; ++i)
-											funcC += QString("%2(esp + %1), ").arg(i * 4).arg(e.floatArgs.contains(i) ? "*(float *)" : "*(int32_t *)");
+											funcC += QString("%2(esp + %1), ").arg(i * 4).arg(e.floatArgs.contains(i) ? "ARGF" : "ARG32");
 										funcC.chop(2);
 									}
 									funcC += ")";
@@ -555,15 +570,47 @@ int main()
 				"	push32(eax);\n"
 				"	push32(StartAddress);",
 
+				"#ifdef NFS_GUEST_ARENA\n"
+				"	Game *new_game_ctx = (Game *)nfs_guest_malloc(sizeof(Game));\n"
+				"	new (new_game_ctx) Game();\n"
+				"	push32((int32_t)(uintptr_t)new_game_ctx);\n"
+				"#else\n"
 				"	Game *new_game_ctx = (Game *)malloc(sizeof(Game));\n"
 				"	new (new_game_ctx) Game();\n"
 				"	push32(new_game_ctx);\n"
+				"#endif\n"
 				"	push32(eax);"
 			);
 		}
 
 		if (funcC.count(subLocLabel) == 1)
 			funcC.remove(subLocLabel + ":\n");
+
+		// Code addresses visible to the game (function IDs on 64-bit hosts)
+		{
+			static const QRegularExpression fnAddrRe(R"(\(int32_t\)(\w+)|push32\((\w+)\))");
+			QString out;
+			qsizetype last = 0;
+			auto m = fnAddrRe.globalMatch(funcC);
+			while (m.hasNext())
+			{
+				const auto match = m.next();
+				const bool isPush = match.captured(1).isEmpty();
+				const QString name = isPush ? match.captured(2) : match.captured(1);
+				if (!subroutineNames.contains(name))
+					continue;
+				out += funcC.mid(last, match.capturedStart() - last);
+				out += isPush ? ("push32(FN(" + name + "))") : ("FN(" + name + ")");
+				last = match.capturedEnd();
+			}
+			out += funcC.mid(last);
+			funcC = out;
+		}
+		// Data addresses visible to the game (must fit in 32 bits)
+		{
+			static const QRegularExpression dataAddrRe(R"(\(int32_t\)(?=[A-Za-z_&(]))");
+			funcC.replace(dataAddrRe, "(int32_t)(uintptr_t)");
+		}
 
 		f.write(funcC.toUtf8());
 	}
