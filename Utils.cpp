@@ -1,3 +1,4 @@
+#include <QSet>
 #include "Utils.hpp"
 
 #include <QFile>
@@ -145,6 +146,10 @@ AsmFile readAssemblyFile(const QString &fileName)
 
 QByteArray getVariables(const AsmFile &asmF)
 {
+	QSet<QString> subroutineNames;
+	for (const auto &sub : asmF.subroutines)
+		subroutineNames.insert(sub.first);
+
 	const auto interpretTimes = [](QByteArray &line) {
 		quint32 mul = 1;
 		if (line.startsWith("times "))
@@ -169,7 +174,7 @@ QByteArray getVariables(const AsmFile &asmF)
 	QByteArray bssAndDataLabels;
 
 	/* BSS labels */
-	bssAndDataLabels += "struct packed {\n\tint8_t\n\t";
+	bssAndDataLabels += "struct packed NfsBss {\n\tint8_t\n\t";
 	{
 		const QByteArray structName = "_bss";
 		QByteArray defines;
@@ -225,11 +230,16 @@ QByteArray getVariables(const AsmFile &asmF)
 		}
 		addCVar();
 		bssAndDataLabels.chop(3);
-		bssAndDataLabels += ";\n\n" + defines + "\n} static " + structName + " alignas(4);\n\n";
+		bssAndDataLabels += ";\n\n" + defines + "\n};\n"
+			"#ifdef NFS_GUEST_ARENA\n"
+			"#define _bss (*(NfsBss *)NFS_BSS_ADDR)\n"
+			"#else\n"
+			"static NfsBss _bss alignas(4);\n"
+			"#endif\n\n";
 	}
 
 	/* Data labels */
-	bssAndDataLabels += "struct packed {\n";
+	bssAndDataLabels += "struct packed NfsData {\n";
 	{
 		const auto maybeConvertHex = [](QByteArray &v) {
 			if (v.endsWith('h'))
@@ -246,7 +256,7 @@ QByteArray getVariables(const AsmFile &asmF)
 		QByteArray initialization, defines;
 		quint32 allBytes = 0;
 
-		const auto addCVar = [&structName, &label, &values, &bssAndDataLabels, &initialization, &defines, &allBytes] {
+		const auto addCVar = [&structName, &label, &values, &bssAndDataLabels, &initialization, &defines, &allBytes, &subroutineNames] {
 			if (!values.isEmpty())
 			{
 				bool hasPointers = false;
@@ -278,13 +288,26 @@ QByteArray getVariables(const AsmFile &asmF)
 										v.insert(plusIdx, "0x");
 								}
 							}
-							v = "(void *)(" + v + ")";
+							{
+								int plus = v.indexOf('+');
+								const QString base = QString::fromLatin1(plus > -1 ? v.left(plus) : v);
+								if (subroutineNames.contains(base))
+								{
+									if (plus > -1)
+										throw runtime_error("Offset from function address is not supported");
+									v = "GFN(" + v + ")";
+								}
+								else
+								{
+									v = "GADDR(" + v + ")";
+								}
+							}
 							break;
 						}
 						case '4':
 							if (v == "0x0")
 							{
-								v = "nullptr";
+								v = "GNULL";
 								type = 'p';
 							}
 							break;
@@ -332,7 +355,7 @@ QByteArray getVariables(const AsmFile &asmF)
 						allBytes += arrLen * 8;
 						break;
 					case 'p':
-						bssAndDataLabels += "void *";
+						bssAndDataLabels += "gptr_t ";
 						allBytes += arrLen * 4;
 						break;
 					case 's':
@@ -562,7 +585,16 @@ QByteArray getVariables(const AsmFile &asmF)
 		}
 		addCVar();
 
-		bssAndDataLabels += "\n" + defines + "\n} static " + structName + " alignas(4) = {\n" + initialization + "};\n";
+		bssAndDataLabels += "\n" + defines + "\n};\n"
+			"#ifdef NFS_GUEST_ARENA\n"
+			"#define NFS_DATA_ADDR (NFS_BSS_ADDR + NFS_PAGE_ALIGN(sizeof(NfsBss)))\n"
+			"#define NFS_HEAP_OFFSET (NFS_DATA_ADDR - NFS_ARENA_BASE + NFS_PAGE_ALIGN(sizeof(NfsData)))\n"
+			"#define _data (*(NfsData *)NFS_DATA_ADDR)\n"
+			"#define NFS_DATA_INIT _data_init\n"
+			"#else\n"
+			"#define NFS_DATA_INIT _data\n"
+			"#endif\n"
+			"static NfsData NFS_DATA_INIT alignas(4) = {\n" + initialization + "};\n";
 	}
 	return bssAndDataLabels;
 }
